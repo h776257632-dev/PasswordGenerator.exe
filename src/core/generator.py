@@ -144,7 +144,7 @@ class PasswordGenerator:
                     password.append(lit)
             
             current += 1
-            if progress_callback and current % 10000 == 0:
+            if progress_callback and current % 1000 == 0:
                 progress_callback(current, total)
             
             yield ''.join(password)
@@ -183,7 +183,7 @@ class PasswordGenerator:
                 else:
                     password.append(content)
             
-            if progress_callback and (i + 1) % 10000 == 0:
+            if progress_callback and (i + 1) % 1000 == 0:
                 progress_callback(i + 1, count)
             
             yield ''.join(password)

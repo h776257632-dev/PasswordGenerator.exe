@@ -1,19 +1,22 @@
 """
 密码生成器主窗口
-基于 CustomTkinter 的现代 UI
+基于 CustomTkinter 的现代 UI，支持亮/暗主题切换
+遵循 py-gui 技能规范：使用 CTkThemeManager 管理主题，注册自定义颜色控件
 """
 
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 import os
-import math
 
 from ..core.charset import CharsetManager
 from ..core.generator import PasswordGenerator
 from ..core.entropy import EntropyCalculator
 from ..core.config import ConfigManager
+from ..core.theme import CTkThemeManager, Colors
 from ..utils.workers import GeneratorWorker
 from ..utils.paths import get_default_export_dir
+from .toast import show_toast
+from .shortcuts_help import show_shortcuts_help
 
 
 class MainWindow(ctk.CTk):
@@ -29,13 +32,15 @@ class MainWindow(ctk.CTk):
         self.entropy_calc = EntropyCalculator()
         self.worker = None
         
+        # 初始化主题管理器
+        self.theme_mgr = CTkThemeManager(self)
+        
         # 窗口设置
         self.title("🔐 密码/字典生成器")
         self.geometry(self.config.get('window_geometry', '950x720'))
         self.minsize(800, 600)
         
-        # 主题设置
-        ctk.set_appearance_mode("dark")
+        # 设置默认颜色主题
         ctk.set_default_color_theme("blue")
         
         # 构建 UI
@@ -45,14 +50,45 @@ class MainWindow(ctk.CTk):
         
         # 绑定关闭事件
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        
+        # 设置键盘快捷键
+        self._setup_shortcuts()
+    
+    def _setup_shortcuts(self):
+        """设置键盘快捷键"""
+        # Ctrl+G 开始生成
+        self.bind("<Control-g>", lambda e: self._start_generation())
+        self.bind("<Control-G>", lambda e: self._start_generation())
+        
+        # Esc 取消生成
+        self.bind("<Escape>", lambda e: self._cancel_generation())
+        
+        # Ctrl+T 切换主题
+        self.bind("<Control-t>", lambda e: self._toggle_theme())
+        self.bind("<Control-T>", lambda e: self._toggle_theme())
+        
+        # Ctrl+Q 退出
+        self.bind("<Control-q>", lambda e: self._on_close())
+        self.bind("<Control-Q>", lambda e: self._on_close())
+        
+        # F1 显示快捷键帮助
+        self.bind("<F1>", lambda e: self._show_shortcuts_help())
+    
+    def _show_shortcuts_help(self):
+        """显示快捷键帮助对话框"""
+        show_shortcuts_help(self)
     
     def _setup_ui(self):
         """构建用户界面"""
         # 配置网格
         self.grid_columnconfigure(0, weight=1)
         self.grid_columnconfigure(1, weight=1)
-        self.grid_rowconfigure(0, weight=1)
-        self.grid_rowconfigure(1, weight=0)
+        self.grid_rowconfigure(0, weight=0)  # 顶部工具栏
+        self.grid_rowconfigure(1, weight=1)  # 主内容区
+        self.grid_rowconfigure(2, weight=0)  # 底部
+        
+        # 顶部工具栏
+        self._create_toolbar()
         
         # 左侧面板 - 配置区
         self._create_config_panel()
@@ -63,10 +99,95 @@ class MainWindow(ctk.CTk):
         # 底部面板 - 进度和操作
         self._create_bottom_panel()
     
+    def _create_toolbar(self):
+        """创建顶部工具栏"""
+        toolbar = ctk.CTkFrame(self, corner_radius=0, height=50)
+        toolbar.grid(row=0, column=0, columnspan=2, sticky="ew")
+        toolbar.grid_columnconfigure(0, weight=1)
+        
+        # 左侧标题
+        title_frame = ctk.CTkFrame(toolbar, fg_color="transparent")
+        title_frame.pack(side="left", padx=16, pady=8)
+        
+        ctk.CTkLabel(
+            title_frame,
+            text="🔐 密码/字典生成器",
+            font=ctk.CTkFont(size=18, weight="bold")
+        ).pack(side="left")
+        
+        # 版本号 - 使用自定义颜色，需要注册
+        self.version_label = ctk.CTkLabel(
+            title_frame,
+            text="v1.0",
+            font=ctk.CTkFont(size=12)
+        )
+        self.version_label.pack(side="left", padx=(8, 0))
+        # 注册自定义颜色控件（次要文本颜色）
+        self.theme_mgr.register_themed_widget(
+            self.version_label,
+            dark_text="#6b7280",
+            light_text="#9ca3af"
+        )
+        
+        # 右侧按钮区
+        btn_frame = ctk.CTkFrame(toolbar, fg_color="transparent")
+        btn_frame.pack(side="right", padx=16, pady=8)
+        
+        # 主题切换按钮 - 使用对比度更高的配色
+        # (亮色模式背景, 暗色模式背景) - 亮色模式用深色背景确保可见性
+        self.theme_btn = ctk.CTkButton(
+            btn_frame,
+            text="☀️",  # 初始图标，后续根据主题更新
+            width=40,
+            height=32,
+            corner_radius=8,
+            fg_color=("#e2e8f0", "#374151"),  # 亮色模式用浅灰，暗色模式用深灰
+            hover_color=("#cbd5e1", "#4b5563"),
+            text_color=("#1f2937", "#f9fafb"),  # 确保文字/emoji 可见
+            command=self._toggle_theme
+        )
+        self.theme_btn.pack(side="right")
+        
+        # 关于按钮
+        self.about_btn = ctk.CTkButton(
+            btn_frame,
+            text="?",  # 使用简单字符，避免 emoji 可见性问题
+            width=40,
+            height=32,
+            corner_radius=8,
+            fg_color=("#e2e8f0", "#374151"),
+            hover_color=("#cbd5e1", "#4b5563"),
+            text_color=("#1f2937", "#f9fafb"),
+            font=ctk.CTkFont(size=16, weight="bold"),
+            command=self._show_about
+        )
+        self.about_btn.pack(side="right", padx=(0, 8))
+    
+    def _toggle_theme(self):
+        """切换主题"""
+        self.theme_mgr.toggle()
+        # 更新按钮图标
+        icon = "🌙" if self.theme_mgr.is_dark else "☀️"
+        self.theme_btn.configure(text=icon)
+    
+    def _show_about(self):
+        """显示关于对话框"""
+        messagebox.showinfo(
+            "关于",
+            "密码/字典生成器 v1.0\n\n"
+            "功能特性:\n"
+            "• 支持 %d, %l, %u 等占位符模板\n"
+            "• 全组合生成和随机生成\n"
+            "• 流式写入，支持大文件\n"
+            "• 实时预览和熵值计算\n"
+            "• 亮/暗主题切换\n\n"
+            "使用 CustomTkinter 构建"
+        )
+    
     def _create_config_panel(self):
         """创建配置面板"""
         config_frame = ctk.CTkFrame(self, corner_radius=16)
-        config_frame.grid(row=0, column=0, padx=(16, 8), pady=(16, 8), sticky="nsew")
+        config_frame.grid(row=1, column=0, padx=(16, 8), pady=(16, 8), sticky="nsew")
         config_frame.grid_columnconfigure(0, weight=1)
         
         # 标题
@@ -97,21 +218,28 @@ class MainWindow(ctk.CTk):
         self.template_entry.grid(row=1, column=0, pady=(4, 0), sticky="ew")
         self.template_entry.bind("<KeyRelease>", lambda e: self._update_preview())
         
-        # === 占位符说明 ===
+        # === 占位符说明（可复制） ===
         help_frame = ctk.CTkFrame(config_frame, fg_color=("gray90", "gray17"))
         help_frame.grid(row=2, column=0, padx=16, pady=8, sticky="ew")
+        help_frame.grid_columnconfigure(0, weight=1)
         
         help_text = (
             "%d=数字  %l=小写  %u=大写  %s=符号\n"
             "%a=小写+数字  %A=大写+数字  %x=hex\n"
             "%?=全部  %%=百分号"
         )
-        ctk.CTkLabel(
+        # 使用 CTkTextbox 使其可复制
+        self.help_textbox = ctk.CTkTextbox(
             help_frame,
-            text=help_text,
             font=ctk.CTkFont(size=12, family="Consolas"),
-            justify="left"
-        ).pack(padx=12, pady=8)
+            height=70,
+            wrap="none",
+            fg_color="transparent",
+            activate_scrollbars=False,
+        )
+        self.help_textbox.grid(row=0, column=0, padx=8, pady=8, sticky="ew")
+        self.help_textbox.insert("1.0", help_text)
+        self.help_textbox.configure(state="disabled")  # 只读但可选择复制
         
         # === 生成模式选择 ===
         mode_frame = ctk.CTkFrame(config_frame, fg_color="transparent")
@@ -186,7 +314,7 @@ class MainWindow(ctk.CTk):
     def _create_preview_panel(self):
         """创建预览面板"""
         preview_frame = ctk.CTkFrame(self, corner_radius=16)
-        preview_frame.grid(row=0, column=1, padx=(8, 16), pady=(16, 8), sticky="nsew")
+        preview_frame.grid(row=1, column=1, padx=(8, 16), pady=(16, 8), sticky="nsew")
         preview_frame.grid_columnconfigure(0, weight=1)
         preview_frame.grid_rowconfigure(1, weight=1)
         
@@ -245,6 +373,8 @@ class MainWindow(ctk.CTk):
             font=ctk.CTkFont(size=13)
         )
         self.strength_label.pack(anchor="w")
+        # 强度标签使用自定义颜色（根据强度动态变化），需要注册
+        # 但由于颜色是动态的，我们在 _update_preview 中手动处理
         
         # === 导出设置 ===
         export_frame = ctk.CTkFrame(preview_frame, fg_color="transparent")
@@ -274,7 +404,7 @@ class MainWindow(ctk.CTk):
     def _create_bottom_panel(self):
         """创建底部面板"""
         bottom_frame = ctk.CTkFrame(self, corner_radius=16)
-        bottom_frame.grid(row=1, column=0, columnspan=2, padx=16, pady=(8, 16), sticky="ew")
+        bottom_frame.grid(row=2, column=0, columnspan=2, padx=16, pady=(8, 16), sticky="ew")
         bottom_frame.grid_columnconfigure(0, weight=1)
         
         # 进度条
@@ -335,6 +465,10 @@ class MainWindow(ctk.CTk):
             self.export_path_entry.configure(state="readonly")
         
         self._on_mode_change()
+        
+        # 更新主题按钮图标
+        icon = "🌙" if self.theme_mgr.is_dark else "☀️"
+        self.theme_btn.configure(text=icon)
     
     def _save_config(self):
         """保存配置"""
@@ -369,7 +503,7 @@ class MainWindow(ctk.CTk):
             self.count_label.configure(text="📊 总数量: 0")
             self.size_label.configure(text="💾 文件大小: 0 B")
             self.entropy_label.configure(text="🔐 熵值: 0 bits")
-            self.strength_label.configure(text="💪 强度: --")
+            self.strength_label.configure(text="💪 强度: --", text_color=("gray10", "gray90"))
             return
         
         # 生成预览
@@ -407,16 +541,23 @@ class MainWindow(ctk.CTk):
             text=f"💾 文件大小: {self.entropy_calc.format_file_size(file_size)}"
         )
         self.entropy_label.configure(text=f"🔐 熵值: {entropy:.1f} bits")
+        
+        # 强度标签使用动态颜色，需要根据主题调整
+        # 由于颜色是语义化的（success/warning/error），保持原色即可
         self.strength_label.configure(text=f"💪 强度: {strength}", text_color=color)
         
         # 大文件警告
+        colors = Colors.get(self.theme_mgr.is_dark)
         if total_count > 1_000_000 and mode == "all":
             self.status_label.configure(
                 text="⚠️ 警告: 生成数量超过 100 万，可能需要较长时间",
-                text_color="orange"
+                text_color=colors["warning"]
             )
         else:
-            self.status_label.configure(text="✅ 就绪", text_color=("gray10", "gray90"))
+            self.status_label.configure(
+                text="✅ 就绪",
+                text_color=colors["text_primary"]
+            )
     
     def _browse_export_path(self):
         """浏览导出路径"""
@@ -473,10 +614,11 @@ class MainWindow(ctk.CTk):
             count = 1000
         
         # 更新 UI 状态
+        colors = Colors.get(self.theme_mgr.is_dark)
         self.generate_btn.configure(state="disabled")
         self.cancel_btn.configure(state="normal")
         self.progress_bar.set(0)
-        self.status_label.configure(text="⏳ 正在生成...", text_color=("gray10", "gray90"))
+        self.status_label.configure(text="⏳ 正在生成...", text_color=colors["text_primary"])
         
         # 启动后台任务
         self.worker = GeneratorWorker(
@@ -494,7 +636,8 @@ class MainWindow(ctk.CTk):
             self.generator.cancel()
             self.worker.cancel()
         self._reset_ui()
-        self.status_label.configure(text="❌ 已取消", text_color="orange")
+        colors = Colors.get(self.theme_mgr.is_dark)
+        self.status_label.configure(text="❌ 已取消", text_color=colors["warning"])
     
     def _on_progress(self, current: int, total: int):
         """进度更新回调"""
@@ -508,20 +651,26 @@ class MainWindow(ctk.CTk):
         """完成回调"""
         self._reset_ui()
         self.progress_bar.set(1)
+        colors = Colors.get(self.theme_mgr.is_dark)
         self.status_label.configure(
             text=f"✅ 完成! 共生成 {self.entropy_calc.format_count(result)} 条密码",
-            text_color="#00cc44"
+            text_color=colors["success"]
         )
         
+        # 使用 Toast 通知替代 MessageBox
         export_path = self.export_path_entry.get()
-        if messagebox.askyesno("完成", f"已生成 {result} 条密码\n\n是否打开文件位置？"):
-            os.startfile(os.path.dirname(export_path))
+        show_toast(self, f"已生成 {result} 条密码", style="success", duration=3000)
+        
+        # 自动打开文件位置（可选）
+        # os.startfile(os.path.dirname(export_path))
     
     def _on_error(self, error_msg: str):
         """错误回调"""
         self._reset_ui()
-        self.status_label.configure(text=f"❌ 错误: {error_msg}", text_color="#ff4444")
-        messagebox.showerror("错误", error_msg)
+        colors = Colors.get(self.theme_mgr.is_dark)
+        self.status_label.configure(text=f"❌ 错误: {error_msg}", text_color=colors["error"])
+        # 使用 Toast 显示错误
+        show_toast(self, f"生成失败: {error_msg}", style="error", duration=4000)
     
     def _reset_ui(self):
         """重置 UI 状态"""

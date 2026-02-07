@@ -10,8 +10,33 @@
 - 多线程生成，UI 不卡顿
 """
 
-import sys
+# ============================================================
+# CRITICAL: Windows High-DPI Awareness
+# MUST be called BEFORE any GUI imports to ensure crisp rendering
+# ============================================================
 import os
+import sys
+
+
+def enable_high_dpi():
+    """Enable crisp rendering on Windows High-DPI displays."""
+    if os.name == 'nt':  # Windows only
+        try:
+            from ctypes import windll
+            # SetProcessDpiAwareness(2) = Per-monitor DPI aware (best quality)
+            windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            try:
+                # Fallback for older Windows versions
+                windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
+
+
+# Call immediately at startup, BEFORE importing CustomTkinter
+enable_high_dpi()
+# ============================================================
+
 import traceback
 
 # 添加 src 目录到路径
